@@ -1269,9 +1269,22 @@ setTab:CreateToggle({ name = "Auto Close UI", description = "Hides the menu when
 local uiShown = true
 local lastKey = 0
 
+-- the game re-locks the mouse every frame while armed, which hides the cursor.
+-- raising RRMenuOpen is what the game's own menus do to hand the pointer back.
+local function releaseMouse(on)
+	pcall(function()
+		LP:SetAttribute("RRMenuOpen", on or nil)
+		if on then
+			UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+			UserInputService.MouseIconEnabled = true
+		end
+	end)
+end
+
 local function setShown(v)
 	uiShown = v
 	if v then window:Show() else window:Hide() end
+	releaseMouse(v)
 end
 
 UserInputService.InputBegan:Connect(function(input, processed)
@@ -1279,6 +1292,23 @@ UserInputService.InputBegan:Connect(function(input, processed)
 	local kc = input.KeyCode
 	if kc == Enum.KeyCode.W or kc == Enum.KeyCode.A or kc == Enum.KeyCode.S or kc == Enum.KeyCode.D then
 		pcall(setShown, false)
+	end
+end)
+
+-- the game re-locks the pointer every frame while armed; hold it open while the menu is up
+task.spawn(function()
+	while not unloaded do
+		task.wait(0.1)
+		if uiShown and not unloaded then
+			pcall(function()
+				if UserInputService.MouseBehavior ~= Enum.MouseBehavior.Default then
+					UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+				end
+				if not UserInputService.MouseIconEnabled then
+					UserInputService.MouseIconEnabled = true
+				end
+			end)
+		end
 	end
 end)
 
@@ -1299,6 +1329,7 @@ setTab:CreateButton({ name = "Unload",
 		F.espContainers, F.espCargo, F.espCollection = false, false, false
 		restoreFeel()
 		destroyChams()
+		releaseMouse(false)
 		if Config then
 			for name, def in Config do
 				local o = cfgOrig[name]
