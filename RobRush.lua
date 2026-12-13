@@ -172,9 +172,9 @@ do
 	end
 end
 
-local function espText(pos, text, color, size)
+local function espText(pos, text, color, size, screenPos)
 	if not Draw then return end
-	local sp = toScreen(pos)
+	local sp = screenPos or (pos and toScreen(pos))
 	if not sp then return end
 	local o = Draw.get("Text")
 	o.Center = true
@@ -187,19 +187,98 @@ local function espText(pos, text, color, size)
 	o.Visible = true
 end
 
-local function espBox(topPos, botPos, color)
+-- real 3D bounds projected to screen, not a guessed height ratio
+local function projectBox(model)
+	if not Draw or not model then return nil end
+	local cf, size = model:GetBoundingBox()
+	if size.X <= 0 or size.Y <= 0 or size.Z <= 0 then return nil end
+	local minX, minY, maxX, maxY
+	for xi = -1, 1, 2 do
+		for yi = -1, 1, 2 do
+			for zi = -1, 1, 2 do
+				local wp = (cf * CFrame.new(size.X * 0.5 * xi, size.Y * 0.5 * yi, size.Z * 0.5 * zi)).Position
+				local sp = toScreen(wp)
+				if not sp then return nil end -- a corner behind the camera means the box is meaningless
+				if not minX then
+					minX, minY, maxX, maxY = sp.X, sp.Y, sp.X, sp.Y
+				else
+					minX, minY = math.min(minX, sp.X), math.min(minY, sp.Y)
+					maxX, maxY = math.max(maxX, sp.X), math.max(maxY, sp.Y)
+				end
+			end
+		end
+	end
+	if not minX then return nil end
+	local w, h = maxX - minX, maxY - minY
+	if w < 2 or h < 2 then return nil end
+	return Vector2.new(minX, minY), Vector2.new(maxX, maxY), w, h
+end
+
+local function line2(a, b, color, thick)
 	if not Draw then return end
-	local a, b = toScreen(topPos), toScreen(botPos)
-	if not a or not b then return end
-	local h = b.Y - a.Y
-	if h <= 1 then return end
-	local w = h * 0.5
+	local o = Draw.get("Line")
+	o.Thickness = thick or 1
+	o.Color = color
+	o.From = a
+	o.To = b
+	o.Visible = true
+end
+
+-- corner-bracket box: only the four corners are drawn, each two short arms
+local function cornerBox(tl, br, color, thick)
+	local w, h = br.X - tl.X, br.Y - tl.Y
+	local len = math.min(w, h) * 0.3
+	line2(tl, Vector2.new(tl.X + len, tl.Y), color, thick)
+	line2(tl, Vector2.new(tl.X, tl.Y + len), color, thick)
+	line2(Vector2.new(br.X, tl.Y), Vector2.new(br.X - len, tl.Y), color, thick)
+	line2(Vector2.new(br.X, tl.Y), Vector2.new(br.X, tl.Y + len), color, thick)
+	line2(Vector2.new(tl.X, br.Y), Vector2.new(tl.X + len, br.Y), color, thick)
+	line2(Vector2.new(tl.X, br.Y), Vector2.new(tl.X, br.Y - len), color, thick)
+	line2(br, Vector2.new(br.X - len, br.Y), color, thick)
+	line2(br, Vector2.new(br.X, br.Y - len), color, thick)
+end
+
+local function fullBox(tl, br, color, thick)
+	line2(tl, Vector2.new(br.X, tl.Y), color, thick)
+	line2(Vector2.new(br.X, tl.Y), br, color, thick)
+	line2(br, Vector2.new(tl.X, br.Y), color, thick)
+	line2(Vector2.new(tl.X, br.Y), tl, color, thick)
+end
+
+local function filledBox(tl, br, color)
+	if not Draw then return end
 	local o = Draw.get("Square")
+	o.Filled = true
 	o.Thickness = 1
 	o.Color = color
-	o.Size = Vector2.new(w, h)
-	o.Position = Vector2.new(a.X - w / 2, a.Y)
+	o.Transparency = 0.85
+	o.Size = Vector2.new(br.X - tl.X, br.Y - tl.Y)
+	o.Position = tl
 	o.Visible = true
+end
+
+-- vertical health bar sitting just outside the left edge of the box
+local function espBar(tl, br, frac, color)
+	if not Draw then return end
+	local x = tl.X - 5
+	local h = br.Y - tl.Y
+	local bg = Draw.get("Square")
+	bg.Filled = true
+	bg.Thickness = 1
+	bg.Color = Color3.new(0, 0, 0)
+	bg.Size = Vector2.new(3, h)
+	bg.Position = Vector2.new(x, tl.Y)
+	bg.Visible = true
+
+	local fh = h * math.clamp(frac, 0, 1)
+	if fh < 1 then return end
+	local fg = Draw.get("Square")
+	fg.Filled = true
+	fg.Thickness = 1
+	fg.Color = color
+	fg.Size = Vector2.new(3, fh)
+	fg.Position = Vector2.new(x, br.Y - fh)
+	fg.Visible = true
 end
 
 local function espLine(fromPos, toPos, color)
@@ -424,6 +503,8 @@ end
 local function drawPlayers()
 	if not (F.espPlayers or F.espRole) then return end
 	local myRoot = root()
+	local style = F.boxStyle or "Corner"
+	local thick = F.boxThickness or 1
 	for _, plr in Players:GetPlayers() do
 		if plr ~= LP then
 			local c = plr.Character
@@ -450,24 +531,46 @@ local function drawPlayers()
 					end
 
 					if draw then
-						espBox(head.Position + Vector3.new(0, 0.7, 0), rt.Position - Vector3.new(0, 3, 0), col)
-
-						if F.espRole then
-							espText(head.Position + Vector3.new(0, 2.1, 0), role:upper(), col, F.espTextSize)
-						end
-
-						if not F.hideNames then
-							local label = plr.DisplayName
-							if F.richValue then
-								label = string.format("%s  $%s", label,
-									tostring(math.floor(plr:GetAttribute("RRDirtyCash") or 0)))
+						local tl, br = projectBox(c)
+						if tl then
+							if F.boxFill then
+								filledBox(tl, br, Color3.new(col.R, col.G, col.B))
+								-- filled squares inherit no transparency here; keep it faint via the draw below
 							end
-							espText(head.Position + Vector3.new(0, 1.3, 0), label, col)
-						end
+							if style == "Corner" then
+								cornerBox(tl, br, col, thick)
+							elseif style == "Filled" then
+								fullBox(tl, br, col, thick)
+							else
+								fullBox(tl, br, col, thick)
+							end
 
-						if F.espHealth then
-							espText(rt.Position - Vector3.new(0, 3.5, 0),
-								string.format("%d HP  %dm", math.floor(h.Health), math.floor(dist)), col)
+							if F.espHealthBar then
+								espBar(tl, br, h.Health / math.max(h.MaxHealth, 1), col)
+							end
+
+							if F.espRole then
+								espText(Vector3.new(0, 0, 0), role:upper(), col, F.espTextSize, Vector2.new((tl.X + br.X) / 2, tl.Y - 16))
+							end
+
+							if not F.hideNames then
+								local label = plr.DisplayName
+								if F.richValue then
+									label = string.format("%s  $%s", label,
+										tostring(math.floor(plr:GetAttribute("RRDirtyCash") or 0)))
+								end
+								espText(nil, label, col, F.espTextSize, Vector2.new((tl.X + br.X) / 2, br.Y + 4))
+							end
+
+							if F.espHealth then
+								espText(nil, string.format("%d HP  %dm", math.floor(h.Health), math.floor(dist)),
+									col, F.espTextSize, Vector2.new((tl.X + br.X) / 2, br.Y + 18))
+							end
+
+							if F.espSnapline then
+								local vs = cam().ViewportSize
+								line2(Vector2.new(vs.X / 2, vs.Y), Vector2.new((tl.X + br.X) / 2, br.Y), col, thick)
+							end
 						end
 					end
 				end
@@ -1017,6 +1120,25 @@ espTab:CreateSection({ name = "Players" })
 
 espTab:CreateToggle({ name = "Player ESP", flag = "EspPlayers",
 	callback = function(v) F.espPlayers = v F.espAny = true end })
+
+espTab:CreateDropdown({ name = "Box Style", description = "Corner brackets, full outline, or filled overlay.",
+	options = { "Corner", "Outline", "Filled" }, value = "Corner", flag = "BoxStyle",
+	callback = function(sel) F.boxStyle = sel end })
+F.boxStyle = "Corner"
+
+espTab:CreateSlider({ name = "Box Thickness", range = { 1, 4 }, increment = 1, value = 1,
+	flag = "BoxThickness", callback = function(v) F.boxThickness = v end })
+F.boxThickness = 1
+
+espTab:CreateToggle({ name = "Box Fill", description = "Faint tint inside the box.", flag = "BoxFill",
+	callback = function(v) F.boxFill = v end })
+
+espTab:CreateToggle({ name = "Health Bar", description = "Vertical bar left of the box.", flag = "EspHealthBar",
+	value = true, callback = function(v) F.espHealthBar = v end })
+F.espHealthBar = true
+
+espTab:CreateToggle({ name = "Snaplines", description = "Line from screen bottom to each player.", flag = "EspSnapline",
+	callback = function(v) F.espSnapline = v end })
 
 espTab:CreateToggle({ name = "Health / Distance", flag = "EspHealth", value = true,
 	callback = function(v) F.espHealth = v end })
