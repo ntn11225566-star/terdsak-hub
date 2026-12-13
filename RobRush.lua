@@ -1067,21 +1067,31 @@ setTab:CreateSection({ name = "Interface" })
 setTab:CreateToggle({ name = "Auto Close UI", description = "Hides the menu when you move.",
 	flag = "AutoClose", callback = function(v) F.autoClose = v end })
 
+local uiShown = true
+local lastKey = 0
+
+local function setShown(v)
+	uiShown = v
+	if v then window:Show() else window:Hide() end
+end
+
 UserInputService.InputBegan:Connect(function(input, processed)
-	if processed or not F.autoClose then return end
+	if processed or not F.autoClose or not uiShown then return end
 	local kc = input.KeyCode
 	if kc == Enum.KeyCode.W or kc == Enum.KeyCode.A or kc == Enum.KeyCode.S or kc == Enum.KeyCode.D then
-		pcall(function() window:ToggleHide() end)
+		pcall(setShown, false)
 	end
 end)
 
 setTab:CreateKeybind({ name = "UI Toggle Key", value = ToggleKey, flag = "UiKey",
 	callback = function(key)
 		if unloaded then return end
+		local now = os.clock()
+		if now - lastKey < 0.3 then return end
+		lastKey = now
 		ToggleKey = key
-		window:ToggleHide()
-	end,
-	onChanged = function(key) ToggleKey = key end })
+		pcall(setShown, not uiShown)
+	end })
 
 setTab:CreateButton({ name = "Unload",
 	callback = function()
