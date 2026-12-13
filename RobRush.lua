@@ -217,12 +217,27 @@ end
 -- ───────────────────────────── target selection ─────────────────────────────
 local Target = nil
 
+-- per-frame visibility cache so ESP and aiming share one raycast per player
+local visCache, visStamp = {}, 0
+
 local function visCheck(part, model)
+	if not part or not model then return false end
+	local key = model
+	local cached = visCache[key]
+	if cached and cached.stamp == visStamp then return cached.ok end
 	local rp = RaycastParams.new()
 	rp.FilterType = Enum.RaycastFilterType.Exclude
 	rp.FilterDescendantsInstances = { char(), model }
-	local dir = part.Position - cam().CFrame.Position
-	return workspace:Raycast(cam().CFrame.Position, dir, rp) == nil
+	local ok = workspace:Raycast(cam().CFrame.Position, part.Position - cam().CFrame.Position, rp) == nil
+	visCache[key] = { ok = ok, stamp = visStamp }
+	return ok
+end
+
+local function bumpVis()
+	visStamp = visStamp + 1
+	if visStamp > 1e6 then
+		visStamp, visCache = 1, {}
+	end
 end
 
 local function pickTarget()
@@ -329,7 +344,8 @@ oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
 			if args[1] == "shoot" and F.silentAim and Target then
 				local tr = Target:FindFirstChild("Head") or Target:FindFirstChild("HumanoidRootPart")
 				local myRoot = root()
-				if tr and myRoot and (tr.Position - myRoot.Position).Magnitude <= F.aimRange then
+				if tr and myRoot and (tr.Position - myRoot.Position).Magnitude <= F.aimRange
+					and (not F.silentWallCheck or visCheck(tr, Target)) then
 					args[3] = { tr.Position }
 					args[4] = { tr }
 				end
@@ -421,24 +437,38 @@ local function drawPlayers()
 					local col = ROLE_COLORS[role] or Color3.fromRGB(210, 210, 210)
 					if F.roleColor == false then col = Color3.fromRGB(210, 210, 210) end
 
-					espBox(head.Position + Vector3.new(0, 0.7, 0), rt.Position - Vector3.new(0, 3, 0), col)
-
-					if F.espRole then
-						espText(head.Position + Vector3.new(0, 2.1, 0), role:upper(), col, F.espTextSize)
-					end
-
-					if not F.hideNames then
-						local label = plr.DisplayName
-						if F.richValue then
-							label = string.format("%s  $%s", label,
-								tostring(math.floor(plr:GetAttribute("RRDirtyCash") or 0)))
+					local draw = true
+					if F.espWallCheck or F.espDimHidden then
+						local seen = visCheck(head, c)
+						if not seen then
+							if F.espWallCheck then
+								draw = false
+							else
+								col = Color3.new(col.R * 0.35, col.G * 0.35, col.B * 0.35)
+							end
 						end
-						espText(head.Position + Vector3.new(0, 1.3, 0), label, col)
 					end
 
-					if F.espHealth then
-						espText(rt.Position - Vector3.new(0, 3.5, 0),
-							string.format("%d HP  %dm", math.floor(h.Health), math.floor(dist)), col)
+					if draw then
+						espBox(head.Position + Vector3.new(0, 0.7, 0), rt.Position - Vector3.new(0, 3, 0), col)
+
+						if F.espRole then
+							espText(head.Position + Vector3.new(0, 2.1, 0), role:upper(), col, F.espTextSize)
+						end
+
+						if not F.hideNames then
+							local label = plr.DisplayName
+							if F.richValue then
+								label = string.format("%s  $%s", label,
+									tostring(math.floor(plr:GetAttribute("RRDirtyCash") or 0)))
+							end
+							espText(head.Position + Vector3.new(0, 1.3, 0), label, col)
+						end
+
+						if F.espHealth then
+							espText(rt.Position - Vector3.new(0, 3.5, 0),
+								string.format("%d HP  %dm", math.floor(h.Health), math.floor(dist)), col)
+						end
 					end
 				end
 			end
@@ -504,7 +534,15 @@ local function drawLoot()
 end
 
 RunService.RenderStepped:Connect(function()
-	if unloaded or not Draw then return end
+	if unloaded then return end
+	bumpVis()
+	if not (F.silentAim or F.aimbot or F.autoShoot) then
+		Target = nil
+	else
+		Target = pickTarget()
+	end
+
+	if not Draw then return end
 	if not (F.espPlayers or F.espRole or F.espLoot or F.espBags or F.espContainers or F.espCargo or F.espCollection) then
 		if Draw.used > 0 or #Draw.pool > 0 then
 			for _, o in Draw.pool do o.Visible = false end
@@ -823,8 +861,11 @@ combat:CreateToggle({ name = "Silent Aim", description = "Rewrites shot hit data
 combat:CreateToggle({ name = "Aimbot", description = "Feeds targets to the game's aim channel.",
 	flag = "Aimbot", callback = function(v) F.aimbot = v end })
 
-combat:CreateToggle({ name = "Visible Only", flag = "VisibleOnly",
-	callback = function(v) F.visibleOnly = v end })
+combat:CreateToggle({ name = "Visible Only", description = "Ignore targets behind walls.",
+	flag = "VisibleOnly", callback = function(v) F.visibleOnly = v end })
+
+combat:CreateToggle({ name = "Silent Aim Wall Check", description = "Skip the silent-aim rewrite when the target is behind a wall.",
+	flag = "SilentWallCheck", callback = function(v) F.silentWallCheck = v end })
 
 combat:CreateSlider({ name = "Aim FOV", range = { 20, 800 }, increment = 10, value = 220,
 	flag = "AimFov", callback = function(v) F.aimFov = v end })
@@ -909,6 +950,12 @@ espTab:CreateToggle({ name = "Hide Civilians", description = "Skip every Civilia
 		roleFilter.Civilian = not v
 		F.roleFilterOn = true
 	end })
+
+espTab:CreateToggle({ name = "Wall Check", description = "Only draw players you can actually see.",
+	flag = "EspWallCheck", callback = function(v) F.espWallCheck = v end })
+
+espTab:CreateToggle({ name = "Dim Hidden", description = "Draw walled players dark instead of hiding them.",
+	flag = "EspDimHidden", callback = function(v) F.espDimHidden = v end })
 
 espTab:CreateSlider({ name = "Player Distance", range = { 50, 3000 }, increment = 50, value = 1500,
 	flag = "EspPlayerDist", callback = function(v) F.espPlayerDist = v end })
