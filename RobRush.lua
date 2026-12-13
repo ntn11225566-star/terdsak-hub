@@ -476,6 +476,103 @@ local function drawPlayers()
 	end
 end
 
+-- ───────────────────────────── chams ─────────────────────────────
+local chams = {}
+
+local function shade(c, m)
+	return Color3.new(
+		math.clamp(c.R * m, 0, 1),
+		math.clamp(c.G * m, 0, 1),
+		math.clamp(c.B * m, 0, 1)
+	)
+end
+
+local function tint(c, r, g, b, t)
+	return Color3.new(
+		c.R + (r - c.R) * t,
+		c.G + (g - c.G) * t,
+		c.B + (b - c.B) * t
+	)
+end
+
+local function destroyChams()
+	for plr, hl in chams do
+		pcall(function() hl:Destroy() end)
+		chams[plr] = nil
+	end
+	chams = {}
+end
+
+local function chamsFor(plr, c)
+	local hl = chams[plr]
+	if hl and hl.Parent == c then return hl end
+	if hl then pcall(function() hl:Destroy() end) end
+	local nh = Instance.new("Highlight")
+	nh.Name = "TerdsakChams"
+	nh.DepthMode = Enum.HighlightDepthMode.Occluded
+	nh.OutlineTransparency = 0
+	nh.Adornee = c
+	nh.Parent = c
+	chams[plr] = nh
+	return nh
+end
+
+local function wallColor(base)
+	local style = F.chamsWallStyle or "Dim"
+	if style == "White" then return Color3.fromRGB(255, 255, 255) end
+	if style == "Magenta" then return Color3.fromRGB(255, 90, 255) end
+	if style == "Cyan" then return Color3.fromRGB(90, 240, 255) end
+	return shade(base, 0.42)
+end
+
+local function updateChams()
+	if not F.chams then
+		if next(chams) then destroyChams() end
+		return
+	end
+	local myRoot = root()
+	for _, plr in Players:GetPlayers() do
+		if plr ~= LP then
+			local c = plr.Character
+			local hh = c and c:FindFirstChildOfClass("Humanoid")
+			local head = c and c:FindFirstChild("Head")
+			local rt = c and c:FindFirstChild("HumanoidRootPart")
+			local hl = chams[plr]
+			if c and hh and head and rt and hh.Health > 0 then
+				local dist = myRoot and (rt.Position - myRoot.Position).Magnitude or 0
+				local role = roleOf(c)
+				if dist <= F.espPlayerDist and (not F.roleFilterOn or roleFilter[role]) then
+					hl = chamsFor(plr, c)
+					local base = ROLE_COLORS[role] or Color3.fromRGB(210, 210, 210)
+					if F.roleColor == false then base = Color3.fromRGB(210, 210, 210) end
+					local seen = visCheck(head, c)
+					local fill = F.chamsFill or 0.55
+					if seen then
+						hl.DepthMode = Enum.HighlightDepthMode.Occluded
+						hl.FillColor = base
+						hl.OutlineColor = tint(base, 1, 1, 1, 0.55)
+						hl.FillTransparency = fill
+						hl.OutlineTransparency = 0
+					else
+						local wall = wallColor(base)
+						hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+						hl.FillColor = wall
+						hl.OutlineColor = tint(wall, 1, 1, 1, 0.4)
+						hl.FillTransparency = math.min(1, fill + 0.25)
+						hl.OutlineTransparency = 0.15
+					end
+					hl.Enabled = true
+				elseif hl then
+					hl.Enabled = false
+				end
+			elseif hl then
+				pcall(function() hl:Destroy() end)
+				chams[plr] = nil
+			end
+		end
+	end
+end
+
 local function drawLoot()
 	if not (F.espLoot or F.espBags or F.espContainers or F.espCargo or F.espCollection) then return end
 	local myRoot = root()
@@ -541,6 +638,8 @@ RunService.RenderStepped:Connect(function()
 	else
 		Target = pickTarget()
 	end
+
+	pcall(updateChams)
 
 	if not Draw then return end
 	if not (F.espPlayers or F.espRole or F.espLoot or F.espBags or F.espContainers or F.espCargo or F.espCollection) then
@@ -951,6 +1050,21 @@ espTab:CreateToggle({ name = "Hide Civilians", description = "Skip every Civilia
 		F.roleFilterOn = true
 	end })
 
+espTab:CreateToggle({ name = "Chams", description = "Highlights each player model. Colour changes when walled.",
+	flag = "Chams", callback = function(v)
+		F.chams = v
+		if not v then destroyChams() end
+	end })
+
+espTab:CreateSlider({ name = "Chams Fill", range = { 0, 1 }, increment = 0.05, value = 0.55,
+	flag = "ChamsFill", callback = function(v) F.chamsFill = v end })
+F.chamsFill = 0.55
+
+espTab:CreateDropdown({ name = "Chams Wall Style", description = "Colour used while the player is behind geometry.",
+	options = { "Dim", "White", "Magenta", "Cyan" }, value = "Dim", flag = "ChamsWallStyle",
+	callback = function(sel) F.chamsWallStyle = sel end })
+F.chamsWallStyle = "Dim"
+
 espTab:CreateToggle({ name = "Wall Check", description = "Only draw players you can actually see.",
 	flag = "EspWallCheck", callback = function(v) F.espWallCheck = v end })
 
@@ -1184,6 +1298,7 @@ setTab:CreateButton({ name = "Unload",
 		F.espPlayers, F.espLoot, F.espBags = false, false, false
 		F.espContainers, F.espCargo, F.espCollection = false, false, false
 		restoreFeel()
+		destroyChams()
 		if Config then
 			for name, def in Config do
 				local o = cfgOrig[name]
