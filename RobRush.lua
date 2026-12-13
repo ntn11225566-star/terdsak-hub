@@ -1,4 +1,4 @@
---[[ ROB RUSH — Terdsak Hub — Rayfield Gen2 ]]
+--[[ ROB RUSH — RapWare Hub — Rayfield Gen2 ]]
 
 getgenv().RAYFIELD_SECURE = true
 local Rayfield = loadstring(game:HttpGet("https://sirius.menu/gen2"))()
@@ -508,7 +508,7 @@ local function chamsFor(plr, c)
 	if hl and hl.Parent == c then return hl end
 	if hl then pcall(function() hl:Destroy() end) end
 	local nh = Instance.new("Highlight")
-	nh.Name = "TerdsakChams"
+	nh.Name = "RapWareChams"
 	nh.DepthMode = Enum.HighlightDepthMode.Occluded
 	nh.OutlineTransparency = 0
 	nh.Adornee = c
@@ -943,11 +943,11 @@ end
 
 -- ───────────────────────────── UI ─────────────────────────────
 local window = Rayfield:CreateWindow({
-	name = "ROB RUSH",
-	subtitle = "Terdsak Hub",
+	name = "RapWare Hub",
+	subtitle = "Rob Rush",
 	sidebarLayout = true,
 	theme = "cobalt",
-	configuration = { autoSave = true, autoLoad = true, fileName = "TerdsakRobRush" },
+	configuration = { autoSave = true, autoLoad = true, fileName = "RapWareRobRush" },
 })
 
 -- Combat
@@ -1295,21 +1295,60 @@ UserInputService.InputBegan:Connect(function(input, processed)
 	end
 end)
 
--- the game re-locks the pointer every frame while armed; hold it open while the menu is up
-task.spawn(function()
-	while not unloaded do
-		task.wait(0.1)
-		if uiShown and not unloaded then
-			pcall(function()
-				if UserInputService.MouseBehavior ~= Enum.MouseBehavior.Default then
-					UserInputService.MouseBehavior = Enum.MouseBehavior.Default
-				end
-				if not UserInputService.MouseIconEnabled then
-					UserInputService.MouseIconEnabled = true
-				end
-			end)
-		end
+-- the game re-locks the pointer every frame while armed; hold it open while the menu is up.
+-- RenderStepped, not a timed loop, because the game's lock runs per frame too.
+setTab:CreateToggle({ name = "Keep Cursor Visible", description = "Fights the game's per-frame mouse lock while the menu is open.",
+	flag = "KeepCursor", value = true, callback = function(v) F.keepCursor = v end })
+F.keepCursor = true
+
+setTab:CreateToggle({ name = "Draw Cursor", description = "Paints our own cursor, so it shows even when Roblox hides it.",
+	flag = "DrawCursor", value = true, callback = function(v)
+		F.drawCursor = v
+		if not v and fakeCursor then fakeCursor.Visible = false end
+	end })
+F.drawCursor = true
+
+local fakeCursor
+if Draw then
+	local ok, cur = pcall(function() return Drawing.new("Triangle") end)
+	if ok then
+		fakeCursor = cur
+		fakeCursor.Thickness = 1
+		fakeCursor.Filled = true
+		fakeCursor.Color = Color3.fromRGB(255, 255, 255)
+		fakeCursor.Transparency = 0.15
+		fakeCursor.Visible = false
 	end
+end
+
+local function updateCursor()
+	if not fakeCursor then return end
+	if unloaded or not uiShown or not F.drawCursor then
+		if fakeCursor.Visible then fakeCursor.Visible = false end
+		return
+	end
+	local m = UserInputService:GetMouseLocation()
+	local x, y = m.X, m.Y
+	fakeCursor.PointA = Vector2.new(x, y)
+	fakeCursor.PointB = Vector2.new(x, y + 20)
+	fakeCursor.PointC = Vector2.new(x + 13, y + 14)
+	fakeCursor.Visible = true
+end
+
+RunService.RenderStepped:Connect(function()
+	pcall(updateCursor)
+	if unloaded or not uiShown or not F.keepCursor then return end
+	pcall(function()
+		if UserInputService.MouseBehavior ~= Enum.MouseBehavior.Default then
+			UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+		end
+		if not UserInputService.MouseIconEnabled then
+			UserInputService.MouseIconEnabled = true
+		end
+		if LP:GetAttribute("RRMenuOpen") ~= true then
+			LP:SetAttribute("RRMenuOpen", true)
+		end
+	end)
 end)
 
 setTab:CreateKeybind({ name = "UI Toggle Key", value = ToggleKey, flag = "UiKey",
@@ -1330,6 +1369,7 @@ setTab:CreateButton({ name = "Unload",
 		restoreFeel()
 		destroyChams()
 		releaseMouse(false)
+		if fakeCursor then pcall(function() fakeCursor:Remove() end) fakeCursor = nil end
 		if Config then
 			for name, def in Config do
 				local o = cfgOrig[name]
@@ -1343,4 +1383,4 @@ setTab:CreateButton({ name = "Unload",
 		pcall(function() window:Unload() end)
 	end })
 
-note("ROB RUSH", "Terdsak Hub loaded. " .. ToggleKey.Name .. " toggles the menu.", 6)
+note("RapWare Hub", "Loaded. " .. ToggleKey.Name .. " toggles the menu.", 6)
