@@ -1,5 +1,5 @@
 -- ROB RUSH | Terdsak Hub loader
-local URL = "https://raw.githubusercontent.com/ntn11225566-star/terdsak-hub/main/RobRush.weak.lua"
+local URL = "https://raw.githubusercontent.com/ntn11225566-star/terdsak-hub/main/RobRush.obf.lua"
 local ok, src = pcall(function() return game:HttpGet(URL, true) end)
 if not ok or type(src) ~= "string" or #src < 100 then
     warn("[Terdsak Hub] failed to fetch script")
