@@ -393,8 +393,20 @@ task.spawn(function()
 end)
 
 -- ───────────────────────────── ESP loop ─────────────────────────────
+local ROLE_COLORS = {
+	Police   = Color3.fromRGB(80, 150, 255),
+	Criminal = Color3.fromRGB(255, 90, 90),
+	Civilian = Color3.fromRGB(210, 210, 210),
+}
+
+local roleFilter = { Civilian = true, Criminal = true, Police = true }
+
+local function roleOf(c)
+	return (c and c:GetAttribute("RRRole")) or "Civilian"
+end
+
 local function drawPlayers()
-	if not F.espPlayers then return end
+	if not (F.espPlayers or F.espRole) then return end
 	local myRoot = root()
 	for _, plr in Players:GetPlayers() do
 		if plr ~= LP then
@@ -404,13 +416,16 @@ local function drawPlayers()
 			local head = c and c:FindFirstChild("Head")
 			if h and rt and head and h.Health > 0 then
 				local dist = myRoot and (rt.Position - myRoot.Position).Magnitude or 0
-				if dist <= F.espPlayerDist then
-					local role = c:GetAttribute("RRRole")
-					local col = role == "Police" and Color3.fromRGB(80, 150, 255)
-						or role == "Criminal" and Color3.fromRGB(255, 90, 90)
-						or Color3.fromRGB(210, 210, 210)
+				local role = roleOf(c)
+				if dist <= F.espPlayerDist and (not F.roleFilterOn or roleFilter[role]) then
+					local col = ROLE_COLORS[role] or Color3.fromRGB(210, 210, 210)
+					if F.roleColor == false then col = Color3.fromRGB(210, 210, 210) end
 
 					espBox(head.Position + Vector3.new(0, 0.7, 0), rt.Position - Vector3.new(0, 3, 0), col)
+
+					if F.espRole then
+						espText(head.Position + Vector3.new(0, 2.1, 0), role:upper(), col, F.espTextSize)
+					end
 
 					if not F.hideNames then
 						local label = plr.DisplayName
@@ -490,7 +505,7 @@ end
 
 RunService.RenderStepped:Connect(function()
 	if unloaded or not Draw then return end
-	if not (F.espPlayers or F.espLoot or F.espBags or F.espContainers or F.espCargo or F.espCollection) then
+	if not (F.espPlayers or F.espRole or F.espLoot or F.espBags or F.espContainers or F.espCargo or F.espCollection) then
 		if Draw.used > 0 or #Draw.pool > 0 then
 			for _, o in Draw.pool do o.Visible = false end
 			Draw.used = 0
@@ -871,6 +886,29 @@ espTab:CreateToggle({ name = "Rich Value", description = "Appends carried dirty 
 
 espTab:CreateToggle({ name = "Hide Names", flag = "HideNames",
 	callback = function(v) F.hideNames = v end })
+
+espTab:CreateToggle({ name = "Role ESP", description = "Prints POLICE / CRIMINAL / CIVILIAN above each player.",
+	flag = "EspRole", callback = function(v) F.espRole = v end })
+
+espTab:CreateToggle({ name = "Role Colors", description = "Blue = Police, red = Criminal, grey = Civilian.",
+	flag = "RoleColor", value = true, callback = function(v) F.roleColor = v end })
+F.roleColor = true
+
+espTab:CreateDropdown({ name = "Role Filter", description = "Only draw the roles ticked here.",
+	multiSelect = true, options = { "Civilian", "Criminal", "Police" },
+	value = { "Civilian", "Criminal", "Police" }, flag = "RoleFilter",
+	callback = function(sel)
+		local set = {}
+		for _, r in sel do set[r] = true end
+		roleFilter = set
+		F.roleFilterOn = #sel > 0
+	end })
+
+espTab:CreateToggle({ name = "Hide Civilians", description = "Skip every Civilian on the list.",
+	flag = "HideCivs", callback = function(v)
+		roleFilter.Civilian = not v
+		F.roleFilterOn = true
+	end })
 
 espTab:CreateSlider({ name = "Player Distance", range = { 50, 3000 }, increment = 50, value = 1500,
 	flag = "EspPlayerDist", callback = function(v) F.espPlayerDist = v end })
